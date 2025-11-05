@@ -1,0 +1,145 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>BLE Beacon Tester — M2nity</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:18px;background:#f7f8fb;color:#111}
+    h1{font-size:1.25rem}
+    .controls{margin:12px 0}
+    button{padding:8px 12px;border-radius:8px;border:1px solid #ddd;background:white;cursor:pointer}
+    button.primary{background:#111;color:#fff}
+    #log{margin-top:14px;max-height:55vh;overflow:auto;border:1px solid #e2e6ef;background:#fff;padding:12px;border-radius:8px}
+    .item{padding:8px;border-bottom:1px dashed #eee}
+    .kbd{font-family:monospace;background:#efefef;padding:2px 6px;border-radius:4px}
+    .small{font-size:0.9rem;color:#555}
+  </style>
+</head>
+<body>
+  <h1>BLE Beacon Tester — M2nity</h1>
+  <p class="small">Scan button will try to listen to BLE advertisements and show service UUIDs, manufacturer data, RSSI etc. (Requires a modern Chromium-based browser + secure context)</p>
+
+  <div class="controls">
+    <button id="scanBtn" class="primary">Start Scan</button>
+    <button id="stopBtn" disabled>Stop Scan</button>
+    <span style="margin-left:12px" id="status">Idle</span>
+  </div>
+
+  <div id="log"></div>
+
+  <script>
+    let leScan = null;
+    const scanBtn = document.getElementById('scanBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const statusEl = document.getElementById('status');
+    const log = document.getElementById('log');
+
+    function appendLine(html){
+      const d = document.createElement('div');
+      d.className = 'item';
+      d.innerHTML = html;
+      log.prepend(d);
+    }
+
+    function hexFromBuffer(buffer){
+      const view = new DataView(buffer);
+      const parts = [];
+      for(let i=0;i<view.byteLength;i++){
+        const h = view.getUint8(i).toString(16).padStart(2,'0');
+        parts.push(h);
+      }
+      return parts.join('');
+    }
+
+    async function startScan(){
+      if(!('bluetooth' in navigator)){
+        appendLine('<b>Error:</b> Web Bluetooth is not supported in this browser. Try Chrome/Edge on desktop or Android.');
+        return;
+      }
+
+      if(!('requestLEScan' in navigator.bluetooth)){
+        appendLine('<b>Error:</b> Bluetooth LE scan API not available. You may need a recent Chromium and a secure context (HTTPS or localhost).');
+        return;
+      }
+
+      try{
+        statusEl.textContent = 'Requesting scan permission...';
+        // Request a passive scan for all advertisements
+        leScan = await navigator.bluetooth.requestLEScan({
+          acceptAllAdvertisements: true,
+          keepRepeatedDevices: true
+        });
+
+        statusEl.textContent = 'Scanning — listening for advertisements';
+        scanBtn.disabled = true;
+        stopBtn.disabled = false;
+
+        navigator.bluetooth.addEventListener('advertisementreceived', event => {
+          // event is a BluetoothAdvertisingEvent
+          const name = event.device && event.device.name ? event.device.name : '(unknown)';
+          const id = event.device && event.device.id ? event.device.id : '(no id)';
+          const rssi = event.rssi !== undefined ? event.rssi : 'n/a';
+          const tx = event.txPower !== undefined ? event.txPower : 'n/a';
+
+          // Service UUIDs (if present in advertising)
+          const uuids = (event.uuids && event.uuids.length) ? event.uuids.join(', ') : '(none)';
+
+          let mdataHtml = '';
+          try{
+            if(event.manufacturerData && event.manufacturerData.size){
+              for(const [companyId, dataView] of event.manufacturerData.entries()){
+                mdataHtml += `<div><b>Manufacturer ${companyId}:</b> <span class=\"kbd\">${hexFromBuffer(dataView.buffer)}</span></div>`;
+              }
+            }
+          }catch(e){ /* ignore */ }
+
+          // Service data
+          let sdataHtml = '';
+          try{
+            if(event.serviceData){
+              for(const [uuid, dataView] of event.serviceData.entries()){
+                sdataHtml += `<div><b>Service Data ${uuid}:</b> <span class=\"kbd\">${hexFromBuffer(dataView.buffer)}</span></div>`;
+              }
+            }
+          }catch(e){ }
+
+          appendLine(`<div><b>Name:</b> ${name} <span class=\"small\">(id:${id})</span>
+                      <div><b>RSSI:</b> ${rssi}  <b>TX:</b> ${tx}</div>
+                      <div><b>Advertised UUIDs:</b> ${uuids}</div>
+                      ${mdataHtml}
+                      ${sdataHtml}
+                      <div class=\"small\">Time: ${new Date().toLocaleTimeString()}</div>
+                     </div>`);
+        });
+
+        appendLine('<i>Scan started — waiting for adverts...</i>');
+      }catch(err){
+        appendLine('<b>Failed to start scan:</b> ' + err);
+        statusEl.textContent = 'Error';
+      }
+    }
+
+    function stopScan(){
+      try{
+        if(leScan && typeof leScan.stop === 'function'){
+          leScan.stop();
+        }
+        // Remove listener by cloning the object or using removeEventListener
+        // There is no easy reference to the handler above because we used an anonymous function;
+        // For simplicity, reload page to stop events -- or disable buttons.
+        statusEl.textContent = 'Stopped';
+        scanBtn.disabled = false;
+        stopBtn.disabled = true;
+        appendLine('<i>Scan stopped.</i>');
+      }catch(e){
+        appendLine('<b>Stop error:</b> ' + e);
+      }
+    }
+
+    scanBtn.addEventListener('click', startScan);
+    stopBtn.addEventListener('click', stopScan);
+  </script>
+</body>
+</html>
